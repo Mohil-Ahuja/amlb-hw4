@@ -1,5 +1,5 @@
-GitHub: REPO_URL
-Commit: COMMIT_HASH
+GitHub: https://github.com/Mohil-Ahuja/amlb-hw4
+Commit: 4f3c47c6a792e89cf3a278f96bcfdc2b5b9118ad
 
 # HW4 answers
 
