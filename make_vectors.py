@@ -7,7 +7,7 @@ Decision date: 2 March 2026. Every holding used was reported in a 13F filed by t
 described only by its own registration statement filed before its IPO, and every transformation (PCA of text
 embeddings, SIC vocabularies) is fitted on documents public by 2 March 2026.
 
-Model (trained once, CPU, float64, fixed seed):
+Model (CPU, float64, seeds 0-9; the ten fits are rotated onto seed 0 and averaged):
     investor m: free vector U_m.          stock s: V_s = Phi_s W + Psi_s W2 + E_s     (2026 listings: V_s = Phi_s W)
     Phi = SIC hierarchy (division / 2- / 3-digit) + PCA of the business-description embedding (+ constant)
     Psi = time-varying descriptors of traded stocks (holders among the 200 and market-wide, their changes, age since listing)
@@ -22,7 +22,7 @@ import argparse, pathlib, numpy as np, pandas as pd, torch
 
 CONFIG = dict(dim=16, use_text=True, text_model="bge", text_dim=8, sic_min=3, nA=4, n_hist=4, n_trans=3,
               wA=1.0, wB=1.0, wC=3.0, pos_weight=1.0, alpha=8.0, lr=0.03, iters=800,
-              lU=1e-3, lW=1e-3, lWt=30.0, lE=0.3, seed=0)
+              lU=1e-3, lW=1e-3, lWt=30.0, lE=0.3, seeds=list(range(10)))
 D = pd.Timestamp("2026-03-02")
 QE = pd.to_datetime(["2023-09-30", "2023-12-31", "2024-03-31", "2024-06-30", "2024-09-30", "2024-12-31",
                      "2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31"])
@@ -200,8 +200,8 @@ def prepare(W, cfg):
 
 
 # ---------------------------------------------------------------- model
-def train(P, cfg):
-    torch.manual_seed(cfg["seed"]); np.random.seed(cfg["seed"])
+def train(P, cfg, seed):
+    torch.manual_seed(seed); np.random.seed(seed)
     torch.set_num_threads(1); torch.use_deterministic_algorithms(True)
     dt = torch.float64
     T = lambda a: torch.tensor(np.asarray(a), dtype=dt)
@@ -243,13 +243,27 @@ def train(P, cfg):
         return U.numpy().copy(), (Phi @ Wt).numpy().copy(), Vw(T(P["psi_out"])).numpy().copy()
 
 
+def procrustes_mean(Us, Vs):
+    """Seed ensemble kept at 16 dimensions: unit-normalise each fit's investor and stock rows, rotate the fit
+    (one orthogonal matrix for both towers, so its cosines are unchanged) onto seed 0, and average."""
+    unit = lambda X: X / np.linalg.norm(X, axis=1, keepdims=True)
+    X0 = np.r_[unit(Us[0]), unit(Vs[0])]; Ua = np.zeros_like(Us[0]); Va = np.zeros_like(Vs[0])
+    for U, V in zip(Us, Vs):
+        a, _, b = np.linalg.svd(np.r_[unit(U), unit(V)].T @ X0); R = a @ b
+        Ua += unit(U) @ R; Va += unit(V) @ R
+    return Ua / len(Us), Va / len(Vs)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default="data"); ap.add_argument("--external", default="external.parquet"); ap.add_argument("--out", default=".")
     a = ap.parse_args()
     W = load(a.data, a.external)
     P = prepare(W, CONFIG)
-    U, Vc, Vw = train(P, CONFIG)
+    fits = [train(P, CONFIG, s) for s in CONFIG["seeds"]]
+    new = [P["ki"][s] for s in W["c"].stock_id[W["c"].status == "ipo_2026"]]
+    assert all(np.allclose(f[1][new], f[2][new]) for f in fits)   # a 2026 listing's vector is its cold vector Phi W
+    U, Vw = procrustes_mean([f[0] for f in fits], [f[2] for f in fits]); Vc = Vw   # cold rows of Vw equal Phi W
     ki = P["ki"]; c = W["c"]; cols = [f"d{i}" for i in range(1, 17)]
     S = pd.DataFrame([[s] + list(Vc[ki[s]] if st == "ipo_2026" else Vw[ki[s]]) for s, st in zip(c.stock_id, c.status)], columns=["stock_id"] + cols)
     M = pd.DataFrame(U, columns=cols); M.insert(0, "manager_id", P["mids"])

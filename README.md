@@ -19,5 +19,5 @@ python make_vectors.py            # --data data --external external.parquet --ou
 python check_tables.py stocks.csv managers.csv   # the course's checker
 ```
 
-Training is deterministic (float64, one CPU thread, fixed seed) and takes about a minute on one CPU core.
+Training is deterministic (float64, one CPU thread, seeds 0–9 rotated onto seed 0 and averaged) and takes about 25 minutes on one CPU core.
 The `cover` table in `external.parquet` was tested in the backtests and is not used by the final model.
